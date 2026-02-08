@@ -1,0 +1,12 @@
+{
+    "files.exclude": {
+        "venv": true,
+        "__pycache__": true
+    },
+    "search.exclude": {
+        "venv": true
+    },
+    "files.watcherExclude": {
+        "venv/**": true
+    }
+}
