@@ -2,6 +2,8 @@
 
 A desktop application for generating body impulse responses (IRs) from acoustic instruments. It records simultaneously from a piezo pickup and a reference microphone, then uses spectral deconvolution to compute an IR that captures the instrument body's acoustic character. The resulting IR can be applied to the piezo signal to make it sound closer to a mic'd acoustic tone.
 
+![BodyIRApp](image.png)
+
 ## How It Works
 
 1. **Connect** a piezo pickup and a reference microphone to your audio interface
