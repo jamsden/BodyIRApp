@@ -170,3 +170,68 @@ def test_blend_extremes_are_pure_dry_and_pure_wet():
     wet = rng.standard_normal(50).astype(np.float32)
     np.testing.assert_allclose(blend_dry_wet(dry, wet, 1.0, 3), wet)
     np.testing.assert_allclose(blend_dry_wet(dry, wet, 0.0, 3)[3:], dry[:-3])
+
+
+# ── #14: coherence ────────────────────────────────────────────────────
+
+def _resonant_ir(sr, n=2048):
+    """Body-like response: direct sound plus a few damped resonances (smooth spectrum)."""
+    from scipy.signal import iirpeak, lfilter
+    x = np.zeros(n)
+    x[0] = 1.0
+    y = 0.3 * x
+    for f0, q in ((110, 8), (220, 10), (400, 6), (2500, 4), (7000, 3)):
+        b, a = iirpeak(f0, q, fs=sr)
+        y = y + lfilter(b, a, x)
+    return y / np.max(np.abs(y))
+
+
+def _recording_with_hf_mic_noise(seconds, noise_db, sr=48000, seed=0):
+    """Resonant body response; mic has noise only above 4 kHz, noise_db relative to the mic signal."""
+    from scipy.fft import irfft, rfft
+    rng = np.random.default_rng(seed)
+    h = _resonant_ir(sr)
+    n = int(seconds * sr)
+    piezo = rng.standard_normal(n)
+    mic = fftconvolve(piezo, h)[:n]
+    spec = rfft(rng.standard_normal(n))
+    spec[np.arange(len(spec)) * sr / n < 4000] = 0
+    noise = irfft(spec, n)
+    mic = mic + noise / np.std(noise) * np.std(mic) * 10 ** (noise_db / 20)
+    return np.column_stack([_normalize(piezo), _normalize(mic)]).astype(np.float32), h
+
+
+def _band_rms_db_error(ir, h, lo, hi, sr=48000, n=8192):
+    """RMS dB difference of magnitude responses in [lo, hi] Hz, after removing the
+    overall gain offset measured in the clean 200 Hz - 3 kHz band."""
+    f = np.arange(n // 2 + 1) * sr / n
+    d = (20 * np.log10(np.abs(np.fft.rfft(ir, n)) + 1e-12)
+         - 20 * np.log10(np.abs(np.fft.rfft(h, n)) + 1e-12))
+    d -= np.median(d[(f > 200) & (f < 3000)])
+    band = (f >= lo) & (f <= hi)
+    return float(np.sqrt(np.mean(d[band] ** 2)))
+
+
+def test_reports_coherence_spectrum():
+    audio, _ = _synthetic_recording(10)
+    *_, info = generate_ir_from_array(audio, 48000)
+    f, c = info["coherence_freq"], info["coherence"]
+    assert f.shape == c.shape
+    assert np.all((c >= 0) & (c <= 1 + 1e-9))
+    assert info["mean_coherence"] > 0.95  # noiseless synthetic recording
+
+
+def test_coherence_drops_where_mic_is_noisy():
+    audio, _ = _recording_with_hf_mic_noise(10, noise_db=10)
+    *_, info = generate_ir_from_array(audio, 48000)
+    f, c = info["coherence_freq"], info["coherence"]
+    assert np.median(c[(f > 200) & (f < 3000)]) > 0.95
+    assert np.median(c[(f > 5000) & (f < 15000)]) < 0.5
+
+
+def test_low_coherence_band_is_regularised():
+    # Unregularised H1 gives ~2.4 dB RMS error above 4 kHz here.
+    audio, h = _recording_with_hf_mic_noise(6, noise_db=10)
+    ir, *_ = generate_ir_from_array(audio, 48000)
+    assert _band_rms_db_error(ir, h, 4000, 16000) < 1.2
+    assert _band_rms_db_error(ir, h, 200, 3000) < 0.1

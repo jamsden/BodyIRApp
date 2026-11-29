@@ -21,6 +21,45 @@ PLOT_FFT_SIZE = 4096
 PRE_ROLL = 128            # IR window starts this many samples before t=0 (keeps mic pre-response)
 FADE_IN_LENGTH = 64       # half-Hann fade at the start of the IR (inside the pre-roll)
 FADE_OUT_LENGTH = 256     # half-Hann fade at the end of the IR
+REG_WINDOW_LENGTH = 512        # short IR window (incl. pre-roll) that low-coherence bins are pulled toward
+COHERENCE_BAND = (40, 16000)   # Hz range used for info['mean_coherence']
+
+
+def fractional_octave_smooth(freqs, values, fraction, weights=None):
+    """Average `values` over a band `fraction` octaves wide centred on each bin.
+
+    Args:
+        freqs: Ascending bin frequencies (Hz), e.g. from an rfft.
+        values: Array to smooth (same length), e.g. power |H|^2.
+        fraction: Band width in octaves (1/3 = third-octave).
+        weights: Optional per-bin weights (e.g. coherence); bins with low
+            weight contribute less. Defaults to equal weights.
+
+    Returns:
+        Smoothed array, same length as values. Each band always includes
+        its own bin, so narrow low-frequency bands are left unchanged.
+    """
+    freqs = np.asarray(freqs, dtype=np.float64)
+    values = np.asarray(values, dtype=np.float64)
+    w = np.ones_like(values) if weights is None else np.asarray(weights, dtype=np.float64)
+    w = w + 1e-9  # a band with all-zero weight falls back to a plain mean
+    idx = np.arange(len(freqs))
+    lo = np.minimum(np.searchsorted(freqs, freqs * 2 ** (-fraction / 2), 'left'), idx)
+    hi = np.maximum(np.searchsorted(freqs, freqs * 2 ** (fraction / 2), 'right'), idx + 1)
+    cw = np.concatenate([[0.0], np.cumsum(w)])
+    cv = np.concatenate([[0.0], np.cumsum(w * values)])
+    return (cv[hi] - cv[lo]) / (cw[hi] - cw[lo])
+
+
+def _short_window_spectrum(h_fft, n):
+    """Spectrum of the IR restricted to REG_WINDOW_LENGTH samples starting
+    PRE_ROLL before t=0, with a half-Hann taper on the late part."""
+    ir = np.roll(irfft(h_fft, n=n), PRE_ROLL)
+    taper_len = REG_WINDOW_LENGTH - PRE_ROLL
+    win = np.zeros(n)
+    win[:PRE_ROLL] = 1.0
+    win[PRE_ROLL:REG_WINDOW_LENGTH] = hann(2 * taper_len + 1)[taper_len + 1:]
+    return rfft(np.roll(ir * win, -PRE_ROLL))
 
 
 def generate_ir_from_array(audio_data, sample_rate, segment_size=SEGMENT_SIZE,
@@ -30,7 +69,9 @@ def generate_ir_from_array(audio_data, sample_rate, segment_size=SEGMENT_SIZE,
     Estimates the piezo->mic transfer function with the H1 estimator
     H = Sxy / Sxx, where the cross- and auto-spectra are averaged Welch-style
     over Hann-windowed segments with 50% overlap. Segments that clip or are
-    too quiet are skipped. The IR is the first IR_LENGTH samples of irfft(H).
+    too quiet are skipped. Bins with low piezo/mic coherence are pulled toward
+    the spectrum of a short-windowed IR. The IR is an IR_LENGTH window of
+    irfft(H) starting PRE_ROLL samples before t=0, faded at both ends.
 
     Based on http://acousticir.free.fr/spip.php?article136&var_mode=calcul
 
@@ -45,7 +86,8 @@ def generate_ir_from_array(audio_data, sample_rate, segment_size=SEGMENT_SIZE,
             ir: IR_LENGTH-sample float32 impulse response array.
             freq_x: Frequency axis array for plotting (Hz).
             freq_y: Magnitude array for plotting (dB).
-            info_dict: Dict with 'segments_processed', 'avg_near_zero', 'sample_rate'.
+            info_dict: Dict with 'segments_processed', 'avg_near_zero', 'sample_rate',
+                'latency_samples', 'coherence_freq', 'coherence', 'mean_coherence'.
 
     Raises:
         ValueError: If no suitable segments are found (all clipped or too low).
@@ -55,6 +97,7 @@ def generate_ir_from_array(audio_data, sample_rate, segment_size=SEGMENT_SIZE,
     n_bins = segment_size // 2 + 1
     acc_sxy = np.zeros(n_bins, dtype=np.complex128)  # cross-spectral density
     acc_sxx = np.zeros(n_bins, dtype=np.float64)     # auto-spectral density of piezo
+    acc_syy = np.zeros(n_bins, dtype=np.float64)     # auto-spectral density of mic
     count = 0
 
     max_gain = 10 ** (MAX_GAIN_DB / 20)
@@ -72,6 +115,7 @@ def generate_ir_from_array(audio_data, sample_rate, segment_size=SEGMENT_SIZE,
         # H1 estimator: accumulate cross- and auto-spectral densities
         acc_sxy += np.conj(pupfft) * micfft
         acc_sxx += np.abs(pupfft) ** 2
+        acc_syy += np.abs(micfft) ** 2
         count += 1
 
     if count == 0:
@@ -85,7 +129,18 @@ def generate_ir_from_array(audio_data, sample_rate, segment_size=SEGMENT_SIZE,
     eps = np.max(acc_sxx) * 10 ** (-MAX_GAIN_DB / 10)
     h_fft = acc_sxy / (acc_sxx + eps)
 
-    # Clip magnitude to max gain while preserving phase
+    # Magnitude-squared coherence: 1 where the mic is fully explained by the
+    # piezo, toward 0 where mic noise / unrelated sound dominates.
+    freqs = np.arange(n_bins) * sample_rate / segment_size
+    coherence = np.clip(np.abs(acc_sxy) ** 2 / (acc_sxx * acc_syy + 1e-30), 0.0, 1.0)
+
+    # Regularise (frequency-dependent windowing): the body response is short,
+    # while estimation noise is spread over the whole segment. Pull each bin
+    # toward the spectrum of a short-windowed IR, in proportion to how
+    # unreliable it is (1 - coherence). Complex blend keeps coherent phase.
+    h_fft = coherence * h_fft + (1.0 - coherence) * _short_window_spectrum(h_fft, segment_size)
+
+    # Backstop: clip magnitude to max gain while preserving phase
     h_mag = np.abs(h_fft)
     nzcount = int(np.sum(h_mag > max_gain))
     h_mag = np.clip(h_mag, 0, max_gain)
@@ -113,6 +168,10 @@ def generate_ir_from_array(audio_data, sample_rate, segment_size=SEGMENT_SIZE,
         'avg_near_zero': nzcount / (count * 2) if count > 0 else 0,
         'sample_rate': sample_rate,
         'latency_samples': PRE_ROLL,
+        'coherence_freq': freqs,
+        'coherence': coherence,
+        'mean_coherence': float(np.mean(
+            coherence[(freqs >= COHERENCE_BAND[0]) & (freqs <= COHERENCE_BAND[1])])),
     }
 
     return ir, freq_x, freq_y.astype(np.float64), info

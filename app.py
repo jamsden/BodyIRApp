@@ -267,11 +267,13 @@ class MainWindow(QMainWindow):
         self._piezo_normalized = _normalize_to_db(piezo, -12.0)
 
         # Plot frequency response
-        self._ir_plot.plot_frequency_response(freq_x, freq_y)
+        self._ir_plot.plot_frequency_response(
+            freq_x, freq_y, coherence=(info['coherence_freq'], info['coherence'])
+        )
 
         segs = info['segments_processed']
         self._transport.set_status(
-            f"IR ready ({segs} segment{'s' if segs != 1 else ''} averaged)"
+            f"IR ready ({segs} seg, coherence {info['mean_coherence']:.2f})"
         )
         self._set_state("ir_ready")
 
