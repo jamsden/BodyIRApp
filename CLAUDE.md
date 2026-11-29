@@ -37,6 +37,7 @@ When an issue's code is committed, pushed to `develop` and tested, post a **reso
 4. **Results**: measured before/after numbers where relevant (e.g. on `docs/Martin 00C.wav`).
 5. **Tests** added or changed.
 6. Any remaining caveats. If only partly resolved, say what remains and keep the issue open.
+7. **To validate**: every step that needs manual verification (running the app on screen, listening on the audio interface, anything automated tests can't cover), as a Markdown task list (`- [ ] ...`), one checkable step per line, under a `### To validate` heading. The same applies to any other manual verification step anywhere in an issue.
 
 ## Development
 - Tests: `venv/bin/python -m pytest` (install with `pip install -r requirements-dev.txt`).
