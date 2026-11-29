@@ -1,7 +1,11 @@
 """IR generation and convolution.
 
-Adapts the spectral deconvolution algorithm from
-../generateBodyIR/generateBodyIR.py to work on in-memory numpy arrays.
+The IR estimate began as an in-memory adaptation of the author's earlier
+standalone generateBodyIR script (spectral deconvolution of a piezo/mic
+recording, after http://acousticir.free.fr/spip.php?article136). It has
+since been reworked into a Welch-averaged H1 estimator with coherence
+regularisation, pre-roll windowing and optional smoothing / minimum
+phase; see generate_ir_from_array() and the README for details.
 """
 
 import numpy as np
