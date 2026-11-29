@@ -308,7 +308,7 @@ class MainWindow(QMainWindow):
             self._transport.set_status("Playing Piezo+IR...")
             return
         try:
-            self._engine.start_playback(audio, self._recording_sr, channels=1)
+            self._engine.start_playback(audio, self._recording_sr)
         except RuntimeError as e:
             QMessageBox.critical(self, "Playback Error", str(e))
             return
@@ -325,7 +325,7 @@ class MainWindow(QMainWindow):
             self._transport.set_status("Playing Mic (compare)...")
             return
         try:
-            self._engine.start_playback(mic, self._recording_sr, channels=1)
+            self._engine.start_playback(mic, self._recording_sr)
         except RuntimeError as e:
             QMessageBox.critical(self, "Playback Error", str(e))
             return

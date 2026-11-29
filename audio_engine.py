@@ -59,7 +59,6 @@ class AudioEngine(QObject):
         # Playback state
         self._playback_audio = None
         self._playback_position = 0
-        self._playback_channels = 1
         self._playback_pos_timer = QTimer(self)
         self._playback_pos_timer.timeout.connect(self._emit_playback_position)
         self._playback_length = 0
@@ -294,13 +293,13 @@ class AudioEngine(QObject):
 
     # ── Playback ────────────────────────────────────────────────────
 
-    def start_playback(self, audio, sample_rate, channels=1):
+    def start_playback(self, audio, sample_rate):
         """Play back an audio array through the selected output device.
 
         Args:
-            audio: 1D (mono) or 2D numpy array of float32 audio.
+            audio: 1D (mono) or 2D (stereo) numpy array of float32 audio.
+                Mono is sent to both the left and right output channels.
             sample_rate: Sample rate in Hz.
-            channels: Number of output channels (1=mono, 2=stereo).
         """
         if self._is_recording or self._is_playing:
             return
@@ -314,7 +313,6 @@ class AudioEngine(QObject):
         self._playback_audio = audio.astype('float32')
         self._playback_position = 0
         self._playback_length = len(audio)
-        self._playback_channels = audio.shape[1] if audio.ndim > 1 else 1
         self._is_playing = True
 
         required_out = max(self._out_left_channel, self._out_right_channel) + 1
