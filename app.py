@@ -154,6 +154,7 @@ class MainWindow(QMainWindow):
             lambda v: self._engine.set_duration(v)
         )
         self._transport.blend_changed.connect(self._on_blend_changed)
+        self._transport.ir_options_changed.connect(self._on_ir_options_changed)
 
         # Audio engine
         self._engine.chunk_ready.connect(self._on_chunk_ready)
@@ -249,12 +250,19 @@ class MainWindow(QMainWindow):
             _normalize_to_db(self._recording_data[:, 1], -12.0),
         ])
 
+        smoothing, phase = self._transport.ir_options()
         self._ir_worker = IRWorker(
-            normalized, self._recording_sr, parent=self
+            normalized, self._recording_sr, parent=self,
+            smoothing=smoothing, phase=phase,
         )
         self._ir_worker.finished.connect(self._on_ir_finished)
         self._ir_worker.error.connect(self._on_ir_error)
         self._ir_worker.start()
+
+    def _on_ir_options_changed(self):
+        """Regenerate straight away so smoothing / phase can be A/B'd quickly."""
+        if self._state == "ir_ready":
+            self._on_generate_ir()
 
     def _on_ir_finished(self, ir, freq_x, freq_y, info):
         self._ir = ir

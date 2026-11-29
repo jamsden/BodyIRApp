@@ -17,11 +17,12 @@ A desktop application for generating body impulse responses (IRs) from acoustic 
 - **Dual-channel recording** with independent input channel selection for piezo and mic
 - **Armed metering** — level meters display live input levels before recording starts
 - **Configurable I/O** — select input/output devices, channels, and sample rate
-- **IR generation** via H1 transfer function estimation with Hann windowing and gain limiting
+- **IR generation** via Welch-averaged H1 transfer function estimation with coherence-based regularisation
+- **Smoothing and phase options** — fractional-octave smoothing (1/12, 1/6, 1/3 octave) and measured or minimum phase, regenerated instantly for A/B comparison
 - **Real-time A/B comparison** — seamlessly switch between piezo+IR and mic playback without interruption
 - **Blend control** — crossfade between dry piezo and IR-processed signal
 - **Draggable playhead** — click or drag the waveform display to seek during playback
-- **IR frequency response plot** — visualise the generated IR from 40 Hz to 16 kHz with musically meaningful frequency labels
+- **IR frequency response plot** — visualise the generated IR from 40 Hz to 16 kHz with musically meaningful frequency labels, with piezo/mic coherence shaded behind it
 - **Persistent settings** — device and channel selections are saved between sessions
 - **Dark theme** UI
 
@@ -67,8 +68,12 @@ python main.py
 
 1. After recording (or loading a saved recording), click **Generate IR**
 2. The app normalises both channels to -12 dB, then analyses multiple segments using spectral deconvolution
-3. The IR frequency response is displayed in the plot below the transport controls
+3. The IR frequency response is displayed in the plot below the transport controls. The grey shading is the piezo/mic **coherence** (0–1): where it is low the mic contains sound the piezo didn't capture, and the response there is less reliable
 4. Segments that are clipped or too quiet are automatically excluded
+5. Choose **Smoothing** and **Phase** to taste — changing either regenerates the IR immediately:
+   - **Phase: Measured** keeps the recorded timing, including response that reaches the mic slightly before the piezo. The IR has 128 samples (2.7 ms at 48 kHz) of built-in latency; the app's Dry/IR blend compensates for it, but if you blend the saved IR with dry signal elsewhere, delay the dry signal by the same amount
+   - **Phase: Minimum** gives a causal IR with zero latency and the same magnitude response
+   - **Smoothing** averages the magnitude over 1/12–1/3 octave, removing detail that reflects the notes played rather than the body. Any smoothing produces a minimum-phase IR
 
 ### Playback and Comparison
 
@@ -93,6 +98,8 @@ BodyIRApp/
 ├── audio_engine.py          # Audio I/O engine (recording, playback, monitoring)
 ├── ir_processor.py          # IR generation via spectral deconvolution
 ├── requirements.txt         # Python dependencies
+├── requirements-dev.txt     # + pytest
+├── tests/                   # IR processing tests (synthetic known-IR recordings)
 └── widgets/
     ├── device_selector.py   # Device and channel selection UI
     ├── waveform_widget.py   # Waveform display with playhead
@@ -111,9 +118,18 @@ The app uses the **H1 transfer function estimator** for spectral deconvolution:
 H(f) = Sxy(f) / Sxx(f)
 ```
 
-Where `Sxy` is the cross-spectral density between piezo and mic signals, and `Sxx` is the auto-spectral density of the piezo signal. This is averaged over up to 8 non-overlapping segments (131072 samples each) with Hann windowing.
+Where `Sxy` is the cross-spectral density between piezo and mic signals, and `Sxx` is the auto-spectral density of the piezo signal. Both are averaged Welch-style over every usable Hann-windowed segment of 16384 samples with 50% overlap (about 50 segments from a 10 s take), skipping the first second and any segment that clips or is too quiet.
 
-A gain cap of +100 dB prevents excessive noise amplification at frequencies where the piezo pickup has minimal energy. The resulting IR is 2048 samples long.
+**Regularisation.** The magnitude-squared coherence `γ² = |Sxy|² / (Sxx·Syy)` measures, per frequency, how much of the mic signal is explained by the piezo. Where it is low the estimate is noisy, so each bin is blended toward the spectrum of a short (512-sample) windowed IR: `H = γ²·H + (1−γ²)·H_short`. A +100 dB gain cap remains as a backstop.
+
+**Windowing.** The IR is 2048 samples. With measured phase it starts 128 samples before t = 0 (the mic response typically leads the piezo slightly), fades in over 64 samples and out over 256. With minimum phase (computed from the magnitude via the real cepstrum) it starts at t = 0. Smoothing is coherence-weighted fractional-octave averaging of `|H|²`.
+
+### Tests
+
+```bash
+pip install -r requirements-dev.txt
+python -m pytest
+```
 
 ### Dependencies
 

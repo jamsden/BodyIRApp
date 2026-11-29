@@ -9,7 +9,8 @@ import numpy as np
 import pytest
 from scipy.signal import fftconvolve
 
-from ir_processor import PRE_ROLL, blend_dry_wet, generate_ir_from_array
+from ir_processor import (PRE_ROLL, blend_dry_wet, fractional_octave_smooth,
+                          generate_ir_from_array)
 
 IR_LEN = 2048
 
@@ -235,3 +236,84 @@ def test_low_coherence_band_is_regularised():
     ir, *_ = generate_ir_from_array(audio, 48000)
     assert _band_rms_db_error(ir, h, 4000, 16000) < 1.2
     assert _band_rms_db_error(ir, h, 200, 3000) < 0.1
+
+
+# ── #15: fractional-octave smoothing and minimum phase ────────────────
+
+def _roughness_db(ir, lo=1000, hi=10000, sr=48000, n=8192):
+    """Std of bin-to-bin dB steps in the magnitude response: high = jagged."""
+    f = np.arange(n // 2 + 1) * sr / n
+    db = 20 * np.log10(np.abs(np.fft.rfft(ir, n)) + 1e-12)
+    band = (f >= lo) & (f <= hi)
+    return float(np.std(np.diff(db[band])))
+
+
+def test_octave_smoothing_leaves_flat_spectrum_unchanged():
+    f = np.linspace(0, 24000, 8193)
+    np.testing.assert_allclose(fractional_octave_smooth(f, np.full_like(f, 3.0), 1 / 3), 3.0)
+
+
+def test_octave_smoothing_spreads_a_narrow_peak_over_the_band():
+    f = np.linspace(0, 24000, 8193)
+    v = np.ones_like(f)
+    k = int(np.argmin(np.abs(f - 5000)))
+    v[k] = 101.0
+    out = fractional_octave_smooth(f, v, 1 / 3)
+    assert out[k] < 3.0               # 100x spike averaged over ~1/3 octave (~390 bins)
+    assert out[k + 100] > 1.0         # neighbours within the band pick some of it up
+    assert out[k + 1000] == pytest.approx(1.0)  # far outside the band: untouched
+
+
+def test_octave_smoothing_ignores_zero_weight_bins():
+    f = np.linspace(0, 24000, 8193)
+    v = np.ones_like(f)
+    w = np.ones_like(f)
+    k = int(np.argmin(np.abs(f - 5000)))
+    v[k], w[k] = 1000.0, 0.0           # unreliable outlier
+    out = fractional_octave_smooth(f, v, 1 / 3, weights=w)
+    assert out[k + 1] == pytest.approx(1.0, abs=1e-3)
+
+
+def test_smoothing_option_makes_ir_response_less_jagged():
+    audio, _ = _synthetic_recording(10)  # random 'body' -> jagged spectrum
+    raw, *_ = generate_ir_from_array(audio, 48000)
+    smooth, *_ = generate_ir_from_array(audio, 48000, smoothing=1 / 3)
+    assert _roughness_db(smooth) < 0.5 * _roughness_db(raw)
+
+
+def test_minimum_phase_has_no_latency_and_front_loaded_energy():
+    audio, _ = _synthetic_recording(10)
+    orig, _, _, info_o = generate_ir_from_array(audio, 48000)
+    minp, _, _, info_m = generate_ir_from_array(audio, 48000, phase="minimum")
+    assert info_m["latency_samples"] == 0
+    lat = info_o["latency_samples"]
+    early = lambda x: np.sum(x[:64] ** 2) / np.sum(x ** 2)
+    assert early(minp) > early(orig[lat:])  # minimum phase concentrates energy earliest
+    assert np.argmax(np.abs(minp)) < 16
+
+
+def test_minimum_phase_keeps_the_magnitude_response():
+    audio, _ = _synthetic_recording(10)
+    orig, *_ = generate_ir_from_array(audio, 48000)
+    minp, *_ = generate_ir_from_array(audio, 48000, phase="minimum")
+    n = 8192
+    f = np.arange(n // 2 + 1) * 48000 / n
+    # Compare 1/6-octave power-smoothed responses so fine truncation ripple doesn't dominate
+    smooth_db = lambda x: 10 * np.log10(
+        fractional_octave_smooth(f, np.abs(np.fft.rfft(x, n)) ** 2, 1 / 6))
+    band = (f > 200) & (f < 10000)
+    assert np.median(np.abs(smooth_db(minp)[band] - smooth_db(orig)[band])) < 0.5
+
+
+def test_smoothing_produces_minimum_phase_ir():
+    audio, _ = _synthetic_recording(10)
+    a, _, _, info_a = generate_ir_from_array(audio, 48000, smoothing=1 / 6)
+    b, _, _, info_b = generate_ir_from_array(audio, 48000, smoothing=1 / 6, phase="minimum")
+    assert info_a["latency_samples"] == 0
+    np.testing.assert_array_equal(a, b)
+
+
+def test_unknown_phase_mode_raises():
+    audio, _ = _synthetic_recording(6)
+    with pytest.raises(ValueError, match="phase"):
+        generate_ir_from_array(audio, 48000, phase="linear")

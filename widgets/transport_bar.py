@@ -2,7 +2,7 @@
 
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtWidgets import (QWidget, QHBoxLayout, QVBoxLayout, QPushButton,
-                              QSpinBox, QSlider, QLabel)
+                              QSpinBox, QSlider, QLabel, QComboBox)
 
 
 class TransportBar(QWidget):
@@ -19,6 +19,7 @@ class TransportBar(QWidget):
     load_recording_clicked = pyqtSignal()
     duration_changed = pyqtSignal(int)
     blend_changed = pyqtSignal(float)  # 0.0 = dry piezo, 1.0 = full IR
+    ir_options_changed = pyqtSignal()  # smoothing / phase selection changed
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -53,6 +54,29 @@ class TransportBar(QWidget):
         self._generate_btn.setStyleSheet("QPushButton { font-weight: bold; }")
         self._generate_btn.clicked.connect(self.generate_ir_clicked)
         row1.addWidget(self._generate_btn)
+
+        row1.addSpacing(12)
+        row1.addWidget(QLabel("Smoothing:"))
+        self._smoothing_combo = QComboBox()
+        for label, octaves in (("Off", None), ("1/12 oct", 1 / 12),
+                               ("1/6 oct", 1 / 6), ("1/3 oct", 1 / 3)):
+            self._smoothing_combo.addItem(label, octaves)
+        self._smoothing_combo.setToolTip(
+            "Fractional-octave smoothing of the IR magnitude.\n"
+            "Any smoothing produces a minimum-phase IR.")
+        self._smoothing_combo.currentIndexChanged.connect(self._on_ir_options_changed)
+        row1.addWidget(self._smoothing_combo)
+
+        row1.addSpacing(4)
+        row1.addWidget(QLabel("Phase:"))
+        self._phase_combo = QComboBox()
+        self._phase_combo.addItem("Measured", "original")
+        self._phase_combo.addItem("Minimum", "minimum")
+        self._phase_combo.setToolTip(
+            "Measured: keeps the recorded timing (2.7 ms pre-roll latency).\n"
+            "Minimum: causal IR with zero latency.")
+        self._phase_combo.currentIndexChanged.connect(self._on_ir_options_changed)
+        row1.addWidget(self._phase_combo)
 
         row1.addStretch()
         outer.addLayout(row1)
@@ -125,6 +149,25 @@ class TransportBar(QWidget):
         self._load_rec_btn.setEnabled(state in ("idle", "recorded", "ir_ready"))
         self._duration_spin.setEnabled(state in ("idle", "recorded", "ir_ready"))
         self._blend_slider.setEnabled(state in ("ir_ready", "playing"))
+        self._options_enabled = state in ("idle", "recorded", "ir_ready")
+        self._smoothing_combo.setEnabled(self._options_enabled)
+        self._update_phase_enabled()
+
+    def _update_phase_enabled(self):
+        # Smoothing always yields minimum phase, so the phase choice only
+        # applies when smoothing is off.
+        self._phase_combo.setEnabled(
+            self._options_enabled and self._smoothing_combo.currentData() is None)
+
+    def _on_ir_options_changed(self):
+        self._update_phase_enabled()
+        self.ir_options_changed.emit()
+
+    def ir_options(self):
+        """Return (smoothing_octaves_or_None, phase_mode) for IR generation."""
+        smoothing = self._smoothing_combo.currentData()
+        phase = "minimum" if smoothing else self._phase_combo.currentData()
+        return smoothing, phase
 
     def _on_blend_changed(self, value):
         self.blend_changed.emit(value / 100.0)
