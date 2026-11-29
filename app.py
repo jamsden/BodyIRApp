@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Jim Amsden
 """MainWindow: layout assembly, state machine, and signal wiring."""
 
 import numpy as np

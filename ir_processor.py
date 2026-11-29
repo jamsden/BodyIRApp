@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Jim Amsden
 """IR generation and convolution.
 
 The IR estimate began as an in-memory adaptation of the author's earlier

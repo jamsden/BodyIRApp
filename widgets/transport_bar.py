@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Jim Amsden
 """Transport controls: Record, Stop, Generate IR, Play, Save."""
 
 from PyQt6.QtCore import Qt, pyqtSignal

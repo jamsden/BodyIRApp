@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Jim Amsden
 """Custom QPainter-based waveform display widget."""
 
 import numpy as np

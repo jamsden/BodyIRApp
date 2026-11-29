@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Jim Amsden
 """Tests for IR generation (ir_processor.generate_ir_from_array).
 
 Synthetic recordings are built from a known "body" impulse response:

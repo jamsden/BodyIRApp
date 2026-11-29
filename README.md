@@ -145,3 +145,11 @@ python -m pytest
 | sounddevice | Audio I/O via PortAudio |
 | soundfile | WAV file reading/writing |
 | matplotlib | Frequency response plotting |
+
+## License
+
+Copyright © 2026 Jim Amsden.
+
+Body IR Generator is free software, licensed under the **GNU General Public License v3.0 only** ([LICENSE](LICENSE)). You may use, study, modify and redistribute it; modified versions you distribute must also be GPL-3.0 and include their source. GPL-3.0 is required because the app is built on PyQt6, which is GPL-3.0.
+
+Third-party components and their licences are listed in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).

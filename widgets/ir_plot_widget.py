@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Jim Amsden
 """Matplotlib-embedded IR frequency response plot widget."""
 
 import numpy as np

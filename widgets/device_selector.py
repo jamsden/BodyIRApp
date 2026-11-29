@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Jim Amsden
 """Audio device and channel selection combo boxes."""
 
 import sounddevice as sd
