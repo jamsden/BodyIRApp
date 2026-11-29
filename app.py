@@ -10,7 +10,7 @@ from PyQt6.QtWidgets import (
 )
 
 from audio_engine import AudioEngine
-from ir_processor import IRWorker, convolve_with_ir, save_wav
+from ir_processor import IRWorker, blend_dry_wet, convolve_with_ir, save_wav
 from widgets.device_selector import DeviceSelector
 from widgets.waveform_widget import WaveformWidget
 from widgets.level_meter import LevelMeter
@@ -43,6 +43,7 @@ class MainWindow(QMainWindow):
         self._ir = None
         self._convolved = None
         self._piezo_normalized = None
+        self._ir_latency = 0  # IR pre-roll in samples; dry is delayed to match
         self._blend = 1.0  # 0.0 = dry piezo, 1.0 = full IR
         self._playing_convolved = False  # True when playing piezo+IR (blend applies)
         self._state = "idle"
@@ -257,6 +258,7 @@ class MainWindow(QMainWindow):
 
     def _on_ir_finished(self, ir, freq_x, freq_y, info):
         self._ir = ir
+        self._ir_latency = info['latency_samples']
         self._ir_worker = None
 
         # Pre-convolve piezo with IR and store normalized versions for blending
@@ -283,9 +285,8 @@ class MainWindow(QMainWindow):
 
     def _blended_audio(self):
         """Mix dry piezo and convolved based on blend knob."""
-        dry = self._piezo_normalized
         wet = _normalize_to_db(self._convolved, -12.0)
-        return (1.0 - self._blend) * dry + self._blend * wet
+        return blend_dry_wet(self._piezo_normalized, wet, self._blend, self._ir_latency)
 
     def _on_play_convolved(self):
         if self._convolved is None:

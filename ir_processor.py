@@ -18,6 +18,9 @@ CLIP_LEVEL = 0.999
 MIN_LEVEL = 0.178         # reject segments whose peak is below this (~15 dB under full scale)
 MAX_GAIN_DB = 100
 PLOT_FFT_SIZE = 4096
+PRE_ROLL = 128            # IR window starts this many samples before t=0 (keeps mic pre-response)
+FADE_IN_LENGTH = 64       # half-Hann fade at the start of the IR (inside the pre-roll)
+FADE_OUT_LENGTH = 256     # half-Hann fade at the end of the IR
 
 
 def generate_ir_from_array(audio_data, sample_rate, segment_size=SEGMENT_SIZE,
@@ -88,12 +91,17 @@ def generate_ir_from_array(audio_data, sample_rate, segment_size=SEGMENT_SIZE,
     h_mag = np.clip(h_mag, 0, max_gain)
     h_fft = h_mag * np.exp(1j * np.angle(h_fft))
 
-    # One-sided spectrum -> real IR by construction
+    # One-sided spectrum -> real IR by construction. irfft is circular, so
+    # response arriving at the mic before the piezo sits at the end of ir_full;
+    # rotate by PRE_ROLL so the window starts slightly before t=0.
     ir_full = irfft(h_fft, n=segment_size)
-    ir = ir_full[:IR_LENGTH].astype(np.float32)
+    ir = np.roll(ir_full, PRE_ROLL)[:IR_LENGTH]
+    ir[:FADE_IN_LENGTH] *= hann(2 * FADE_IN_LENGTH + 1)[:FADE_IN_LENGTH]
+    ir[-FADE_OUT_LENGTH:] *= hann(2 * FADE_OUT_LENGTH + 1)[FADE_OUT_LENGTH + 1:]
+    ir = ir.astype(np.float32)
 
-    # Frequency response for plotting (40 Hz – 16 kHz)
-    plot_spectrum = rfft(ir_full[:PLOT_FFT_SIZE])
+    # Frequency response of the returned IR for plotting (40 Hz – 16 kHz)
+    plot_spectrum = rfft(ir.astype(np.float64), PLOT_FFT_SIZE)
     all_freq_y = 20 * np.log10(np.abs(plot_spectrum) + 1e-10)
     all_freq_x = sample_rate * np.arange(len(plot_spectrum)) / PLOT_FFT_SIZE
     plot_mask = (all_freq_x >= 40) & (all_freq_x <= 16000)
@@ -104,6 +112,7 @@ def generate_ir_from_array(audio_data, sample_rate, segment_size=SEGMENT_SIZE,
         'segments_processed': count,
         'avg_near_zero': nzcount / (count * 2) if count > 0 else 0,
         'sample_rate': sample_rate,
+        'latency_samples': PRE_ROLL,
     }
 
     return ir, freq_x, freq_y.astype(np.float64), info
@@ -127,6 +136,23 @@ def convolve_with_ir(piezo_audio, ir):
     if peak > 0:
         result = result * (0.95 / peak)
     return result
+
+
+def blend_dry_wet(dry, wet, amount, latency_samples):
+    """Mix dry and IR-processed audio, delaying dry to match the IR's latency.
+
+    Args:
+        dry: 1D array of unprocessed audio.
+        wet: 1D array of dry convolved with the IR (same length as dry).
+        amount: 0.0 = all dry, 1.0 = all wet.
+        latency_samples: Pre-roll latency of the IR (info['latency_samples']).
+
+    Returns:
+        1D array the same length as dry.
+    """
+    delayed = np.zeros_like(dry)
+    delayed[latency_samples:] = dry[:len(dry) - latency_samples]
+    return (1.0 - amount) * delayed + amount * wet
 
 
 def save_wav(audio, sample_rate, filepath):

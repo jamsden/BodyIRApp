@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 from scipy.signal import fftconvolve
 
-from ir_processor import generate_ir_from_array
+from ir_processor import PRE_ROLL, blend_dry_wet, generate_ir_from_array
 
 IR_LEN = 2048
 
@@ -19,20 +19,24 @@ def _normalize(x, target_db=-12.0):
     return x * (10 ** (target_db / 20) / np.max(np.abs(x)))
 
 
-def _known_ir(sr, rng):
-    """A decaying random 'body' response, well inside the 2048-sample IR."""
-    n = 600
+def _known_ir(sr, rng, n=600, decay_s=0.003):
+    """A decaying random 'body' response (by default well inside the 2048-sample IR)."""
     t = np.arange(n) / sr
-    h = rng.standard_normal(n) * np.exp(-t / 0.003)
+    h = rng.standard_normal(n) * np.exp(-t / decay_s)
     h[0] = 1.0
     return h / np.max(np.abs(h))
 
 
-def _synthetic_recording(seconds, sr=48000, mic_noise_db=None, seed=0):
+def _synthetic_recording(seconds, sr=48000, mic_noise_db=None, seed=0,
+                         ir_len=600, decay_s=0.003, mic_lead=0):
+    """Build a piezo/mic pair. mic_lead > 0 makes the mic response start
+    that many samples *before* the piezo (acausal relative to the piezo)."""
     rng = np.random.default_rng(seed)
-    h = _known_ir(sr, rng)
-    piezo = rng.standard_normal(int(seconds * sr))
-    mic = fftconvolve(piezo, h)[: len(piezo)]
+    h = _known_ir(sr, rng, ir_len, decay_s)
+    n = int(seconds * sr)
+    source = rng.standard_normal(n + mic_lead)
+    piezo = source[:n]
+    mic = fftconvolve(source, h)[mic_lead: mic_lead + n]  # mic[t] = (source*h)[t + lead]
     if mic_noise_db is not None:
         mic_rms = np.sqrt(np.mean(mic ** 2))
         mic = mic + rng.standard_normal(len(mic)) * mic_rms * 10 ** (mic_noise_db / 20)
@@ -40,11 +44,18 @@ def _synthetic_recording(seconds, sr=48000, mic_noise_db=None, seed=0):
     return audio, h
 
 
-def _shape_similarity(estimated, true):
-    """Normalised correlation of the two IRs over the full IR length (1.0 = identical shape)."""
+def _shape_similarity(estimated, true, offset):
+    """Normalised correlation of the IRs, with the true IR placed at `offset`
+    samples (1.0 = identical shape)."""
     t = np.zeros(IR_LEN)
-    t[: len(true)] = true
+    n = min(len(true), IR_LEN - offset)
+    t[offset: offset + n] = true[:n]
     return float(np.dot(estimated, t) / (np.linalg.norm(estimated) * np.linalg.norm(t)))
+
+
+def _similarity(audio, h, sr=48000):
+    ir, _, _, info = generate_ir_from_array(audio, sr)
+    return _shape_similarity(ir, h, info["latency_samples"])
 
 
 def test_output_contract_is_unchanged():
@@ -63,8 +74,7 @@ def test_output_contract_is_unchanged():
 
 def test_recovers_known_body_response():
     audio, h = _synthetic_recording(30)
-    ir, *_ = generate_ir_from_array(audio, 48000)
-    assert _shape_similarity(ir, h) > 0.999
+    assert _similarity(audio, h) > 0.999
 
 
 def test_ten_second_recording_averages_many_segments():
@@ -76,26 +86,87 @@ def test_ten_second_recording_averages_many_segments():
 
 def test_six_second_recording_produces_ir():
     audio, h = _synthetic_recording(6)
-    ir, *_ = generate_ir_from_array(audio, 48000)
-    assert _shape_similarity(ir, h) > 0.99
+    assert _similarity(audio, h) > 0.99
 
 
 def test_noisy_mic_short_recording_still_recovers_response():
     # Room noise on the mic as loud as the signal: only many averages recover the IR.
     # (The old 8 x 2^17 non-overlapping scheme gets ~0.88 here.)
     audio, h = _synthetic_recording(10, mic_noise_db=0)
-    ir, *_ = generate_ir_from_array(audio, 48000)
-    assert _shape_similarity(ir, h) > 0.98
+    assert _similarity(audio, h) > 0.98
 
 
 def test_works_at_44100():
     audio, h = _synthetic_recording(10, sr=44100)
-    ir, freq_x, _, info = generate_ir_from_array(audio, 44100)
+    *_, info = generate_ir_from_array(audio, 44100)
     assert info["sample_rate"] == 44100
-    assert _shape_similarity(ir, h) > 0.99
+    assert _similarity(audio, h, sr=44100) > 0.99
 
 
 def test_silent_recording_raises():
     audio = np.full((48000 * 10, 2), 1e-4, dtype=np.float32)
     with pytest.raises(ValueError, match="Zero segments"):
         generate_ir_from_array(audio, 48000)
+
+
+# ── #3: pre-roll window, tail fade, latency-compensated blend ──────────
+
+def test_reports_pre_roll_latency():
+    audio, _ = _synthetic_recording(10)
+    *_, info = generate_ir_from_array(audio, 48000)
+    assert info["latency_samples"] == PRE_ROLL
+
+
+def test_keeps_response_that_starts_before_the_piezo():
+    # Mic response starts 20 samples ahead of the piezo; it must land inside the IR
+    # (at PRE_ROLL - 20) instead of wrapping off the front.
+    lead = 20
+    audio, h = _synthetic_recording(10, mic_lead=lead)
+    ir, _, _, info = generate_ir_from_array(audio, 48000)
+    assert _shape_similarity(ir, h, info["latency_samples"] - lead) > 0.99
+
+
+def test_tail_fades_to_silence_when_response_is_longer_than_ir():
+    # 30 ms decay over 4000 samples: much longer than the 2048-sample IR.
+    audio, h = _synthetic_recording(10, ir_len=4000, decay_s=0.03)
+    ir, *_ = generate_ir_from_array(audio, 48000)
+    peak = np.max(np.abs(ir))
+    assert abs(ir[-1]) < 1e-3 * peak
+    assert np.max(np.abs(ir[-16:])) < 0.01 * peak
+
+
+def test_start_fades_in_when_pre_response_is_longer_than_pre_roll():
+    # Mic leads the piezo by more than the pre-roll, so response exists at the
+    # very start of the IR window; it must be faded in, not cut off abruptly.
+    audio, _ = _synthetic_recording(10, mic_lead=PRE_ROLL + 50)
+    ir, *_ = generate_ir_from_array(audio, 48000)
+    peak = np.max(np.abs(ir))
+    assert abs(ir[0]) < 1e-3 * peak
+    assert np.max(np.abs(ir[:4])) < 0.01 * peak
+
+
+def test_plot_shows_response_of_returned_ir():
+    audio, _ = _synthetic_recording(10, ir_len=4000, decay_s=0.03)
+    ir, freq_x, freq_y, _ = generate_ir_from_array(audio, 48000)
+    expected = 20 * np.log10(np.abs(np.fft.rfft(ir.astype(np.float64), 4096)) + 1e-10)
+    bins = np.round(freq_x * 4096 / 48000).astype(int)
+    np.testing.assert_allclose(freq_y, expected[bins], atol=1e-3)
+
+
+def test_blend_delays_dry_to_match_ir_latency():
+    dry = np.zeros(100, dtype=np.float32)
+    dry[10] = 1.0
+    wet = np.zeros(100, dtype=np.float32)
+    wet[10 + 5] = 1.0  # wet is dry through an IR with 5 samples of latency
+    out = blend_dry_wet(dry, wet, amount=0.5, latency_samples=5)
+    assert out.shape == dry.shape
+    assert out[15] == pytest.approx(1.0)
+    assert np.count_nonzero(out) == 1
+
+
+def test_blend_extremes_are_pure_dry_and_pure_wet():
+    rng = np.random.default_rng(1)
+    dry = rng.standard_normal(50).astype(np.float32)
+    wet = rng.standard_normal(50).astype(np.float32)
+    np.testing.assert_allclose(blend_dry_wet(dry, wet, 1.0, 3), wet)
+    np.testing.assert_allclose(blend_dry_wet(dry, wet, 0.0, 3)[3:], dry[:-3])
