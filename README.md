@@ -28,7 +28,7 @@ A desktop application for generating body impulse responses (IRs) from acoustic 
 
 ## Requirements
 
-- Python 3.10+
+- Python 3.13+ (developed and tested on 3.15; also tested on 3.13)
 - macOS (tested), should also work on Linux and Windows
 - An audio interface with at least 2 input channels
 
@@ -38,11 +38,13 @@ A desktop application for generating body impulse responses (IRs) from acoustic 
 # Clone or download the project
 cd BodyIRApp
 
-# Create and activate a virtual environment
-python3 -m venv venv
+# Create and activate a virtual environment (e.g. with Homebrew's python3.15)
+python3.15 -m venv venv
 source venv/bin/activate
 
-# Install dependencies
+# Install the exact tested versions (recommended)...
+pip install -r requirements-lock.txt
+# ...or the latest compatible versions
 pip install -r requirements.txt
 ```
 

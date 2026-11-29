@@ -1,6 +1,8 @@
-PyQt6>=6.5
-numpy>=1.24
-scipy>=1.10
-sounddevice>=0.4.6
-soundfile>=0.12
-matplotlib>=3.7
+# Minimum versions are the oldest set the test suite has been run with
+# (Python 3.13). requirements-lock.txt pins the exact current set (Python 3.15).
+PyQt6>=6.10
+numpy>=2.4
+scipy>=1.17
+sounddevice>=0.5.5
+soundfile>=0.13
+matplotlib>=3.10

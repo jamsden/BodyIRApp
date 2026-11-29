@@ -60,6 +60,10 @@ class IRPlotWidget(QWidget):
             coh_f, coh = coherence
             mask = (coh_f >= freq_x[0]) & (coh_f <= freq_x[-1])
             self._coh_axes = self._axes.twinx()
+            # The twin axes now draws the plot background (the main axes' patch
+            # is hidden below so the shading shows through). Set it explicitly:
+            # matplotlib >= 3.11 shows its patch, which defaults to white.
+            self._coh_axes.set_facecolor(self._axes.get_facecolor())
             self._coh_axes.fill_between(coh_f[mask], coh[mask], color='#888', alpha=0.25,
                                         linewidth=0, step='mid')
             self._coh_axes.set_ylim(0, 1)
