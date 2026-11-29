@@ -86,10 +86,12 @@ class TransportBar(QWidget):
         # Row 2: Playback and save
         row2 = QHBoxLayout()
         self._play_conv_btn = QPushButton("▶ Play Piezo+IR")
+        self._play_conv_btn.setToolTip("Play the piezo through the IR (Space: play/stop)")
         self._play_conv_btn.clicked.connect(self.play_convolved_clicked)
         row2.addWidget(self._play_conv_btn)
 
         self._play_mic_btn = QPushButton("▶ Play Mic (Compare)")
+        self._play_mic_btn.setToolTip("Play the reference mic for comparison (Space: play/stop)")
         self._play_mic_btn.clicked.connect(self.play_mic_clicked)
         row2.addWidget(self._play_mic_btn)
 

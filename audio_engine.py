@@ -25,6 +25,9 @@ class AudioEngine(QObject):
     monitor_chunk_ready = pyqtSignal(object)
     # Emitted during playback with fractional position (0.0-1.0)
     playback_position_changed = pyqtSignal(float)
+    # Internal: emitted from the PortAudio thread when an output stream ends;
+    # carries that playback's sequence number. Queued to the GUI thread.
+    _stream_finished = pyqtSignal(int)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -64,6 +67,10 @@ class AudioEngine(QObject):
         self._playback_pos_timer = QTimer(self)
         self._playback_pos_timer.timeout.connect(self._emit_playback_position)
         self._playback_length = 0
+        # Incremented on every start and user stop, so a late 'stream finished'
+        # callback from an earlier or user-stopped playback is ignored.
+        self._playback_seq = 0
+        self._stream_finished.connect(self._playback_cleanup)
 
     # ── Device Enumeration ──────────────────────────────────────────
 
@@ -295,13 +302,15 @@ class AudioEngine(QObject):
 
     # ── Playback ────────────────────────────────────────────────────
 
-    def start_playback(self, audio, sample_rate):
+    def start_playback(self, audio, sample_rate, start_fraction=0.0):
         """Play back an audio array through the selected output device.
 
         Args:
             audio: 1D (mono) or 2D (stereo) numpy array of float32 audio.
                 Mono is sent to both the left and right output channels.
             sample_rate: Sample rate in Hz.
+            start_fraction: Where to start, as a fraction (0.0-1.0) of the audio.
+                At or past the end, playback starts from the beginning.
         """
         if self._is_recording or self._is_playing:
             return
@@ -313,9 +322,12 @@ class AudioEngine(QObject):
             audio = audio.reshape(-1, 1)
 
         self._playback_audio = audio.astype('float32')
-        self._playback_position = 0
         self._playback_length = len(audio)
+        start = int(min(max(start_fraction, 0.0), 1.0) * self._playback_length)
+        self._playback_position = start if start < self._playback_length else 0
         self._is_playing = True
+        self._playback_seq += 1
+        seq = self._playback_seq
 
         required_out = max(self._out_left_channel, self._out_right_channel) + 1
         out_channels = max(required_out, 2)
@@ -328,7 +340,7 @@ class AudioEngine(QObject):
                 blocksize=2048,
                 dtype='float32',
                 callback=self._playback_callback,
-                finished_callback=self._on_playback_finished,
+                finished_callback=lambda: self._stream_finished.emit(seq),
             )
             self._stream.start()
             self._playback_pos_timer.start(50)
@@ -354,17 +366,26 @@ class AudioEngine(QObject):
             frac = self._playback_position / self._playback_length
             self.playback_position_changed.emit(min(1.0, frac))
 
+    @property
+    def playback_fraction(self):
+        """Current playback position as a fraction (0.0-1.0) of the audio."""
+        if self._playback_length <= 0:
+            return 0.0
+        return min(1.0, self._playback_position / self._playback_length)
+
     def stop_playback(self):
-        """Stop any active playback."""
+        """Stop any active playback (user stop: does not emit playback_finished)."""
         if not self._is_playing:
             return
 
         self._is_playing = False
+        self._playback_seq += 1  # the stream's finished callback is now stale
         self._playback_pos_timer.stop()
         if self._stream:
             self._stream.stop()
             self._stream.close()
             self._stream = None
+        QTimer.singleShot(100, self.start_monitoring)
 
     def _playback_callback(self, outdata, frames, time, status):
         """PortAudio callback — feeds audio data for playback."""
@@ -394,13 +415,12 @@ class AudioEngine(QObject):
 
         self._playback_position += n
 
-    def _on_playback_finished(self):
-        """Called by sounddevice in the audio thread — must not touch stream."""
-        # Post all cleanup to the Qt main thread to avoid deadlocks
-        QTimer.singleShot(0, self._playback_cleanup)
-
-    def _playback_cleanup(self):
-        """Clean up playback state on the main thread."""
+    def _playback_cleanup(self, seq):
+        """GUI thread: an output stream ended. Only the current playback reaching
+        the end of its audio counts; late callbacks from a stopped or replaced
+        playback are ignored."""
+        if seq != self._playback_seq or not self._is_playing:
+            return
         self._is_playing = False
         self._playback_pos_timer.stop()
         if self._stream:

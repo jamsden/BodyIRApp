@@ -4,10 +4,10 @@
 
 import numpy as np
 import soundfile as sf
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import QEvent, Qt
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (
-    QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
+    QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QFileDialog, QMessageBox,
 )
 
@@ -50,10 +50,15 @@ class MainWindow(QMainWindow):
         self._blend = 1.0  # 0.0 = dry piezo, 1.0 = full IR
         self._playing_convolved = False  # True when playing piezo+IR (blend applies)
         self._state = "idle"
+        self._resume_fraction = 0.0  # where the next play starts (playhead when stopped)
+        self._last_source = None     # "convolved" or "mic": what Space resumes
 
         self._build_ui()
         self._connect_signals()
         self._set_state("idle")
+
+        # Space bar play/stop, ahead of whichever widget has focus
+        QApplication.instance().installEventFilter(self)
 
         # Re-trigger device selection now that signals are connected,
         # then restore saved settings
@@ -187,6 +192,7 @@ class MainWindow(QMainWindow):
         self._recording_data = None
         self._ir = None
         self._convolved = None
+        self._reset_playback_position()
 
         try:
             self._engine.start_recording()
@@ -305,13 +311,15 @@ class MainWindow(QMainWindow):
         if self._convolved is None:
             return
         self._playing_convolved = True
+        self._last_source = "convolved"
         audio = self._blended_audio()
         if self._engine.is_playing:
             self._engine.switch_playback_source(audio)
             self._transport.set_status("Playing Piezo+IR...")
             return
         try:
-            self._engine.start_playback(audio, self._recording_sr)
+            self._engine.start_playback(audio, self._recording_sr,
+                                        start_fraction=self._resume_fraction)
         except RuntimeError as e:
             QMessageBox.critical(self, "Playback Error", str(e))
             return
@@ -322,13 +330,15 @@ class MainWindow(QMainWindow):
         if self._recording_data is None:
             return
         self._playing_convolved = False
+        self._last_source = "mic"
         mic = _normalize_to_db(self._recording_data[:, 1], -12.0)
         if self._engine.is_playing:
             self._engine.switch_playback_source(mic)
             self._transport.set_status("Playing Mic (compare)...")
             return
         try:
-            self._engine.start_playback(mic, self._recording_sr)
+            self._engine.start_playback(mic, self._recording_sr,
+                                        start_fraction=self._resume_fraction)
         except RuntimeError as e:
             QMessageBox.critical(self, "Playback Error", str(e))
             return
@@ -340,10 +350,48 @@ class MainWindow(QMainWindow):
         if self._engine.is_playing and self._playing_convolved and self._convolved is not None:
             self._engine.switch_playback_source(self._blended_audio())
 
-    def _on_stop_playback(self):
-        self._engine.stop_playback()
+    def _toggle_playback(self):
+        """Space bar: stop if playing, otherwise play the last-used source
+        (Piezo+IR if an IR exists, else Mic) from the playhead."""
+        if self._engine.is_playing:
+            self._on_stop_playback()
+            return
+        if self._state not in ("recorded", "ir_ready"):
+            return
+        source = self._last_source or ("convolved" if self._convolved is not None else "mic")
+        if source == "convolved" and self._convolved is None:
+            source = "mic"
+        if source == "convolved":
+            self._on_play_convolved()
+        else:
+            self._on_play_mic()
+
+    def eventFilter(self, obj, event):
+        """Application-wide filter: Space toggles playback in this window, taking
+        precedence over the focused widget (which would otherwise click a
+        focused button). Other windows (dialogs) get Space as usual."""
+        if (event.type() in (QEvent.Type.KeyPress, QEvent.Type.KeyRelease)
+                and event.key() == Qt.Key.Key_Space
+                and event.modifiers() == Qt.KeyboardModifier.NoModifier
+                and isinstance(obj, QWidget) and obj.window() is self):
+            if event.type() == QEvent.Type.KeyPress and not event.isAutoRepeat():
+                self._toggle_playback()
+            return True
+        return super().eventFilter(obj, event)
+
+    def _reset_playback_position(self):
+        self._resume_fraction = 0.0
+        self._last_source = None
         self._piezo_waveform.set_playhead(-1.0)
         self._mic_waveform.set_playhead(-1.0)
+
+    def _on_stop_playback(self):
+        # Keep the playhead where playback stopped; the next play resumes there.
+        fraction = self._engine.playback_fraction
+        self._engine.stop_playback()
+        self._resume_fraction = fraction
+        self._piezo_waveform.set_playhead(fraction)
+        self._mic_waveform.set_playhead(fraction)
         if self._ir is not None:
             self._set_state("ir_ready")
             self._transport.set_status("IR ready")
@@ -355,6 +403,8 @@ class MainWindow(QMainWindow):
             self._transport.set_status("Ready")
 
     def _on_playback_finished(self):
+        """Playback reached the end: next play starts from the beginning."""
+        self._resume_fraction = 0.0
         self._piezo_waveform.set_playhead(-1.0)
         self._mic_waveform.set_playhead(-1.0)
         if self._ir is not None:
@@ -373,11 +423,14 @@ class MainWindow(QMainWindow):
         self._mic_waveform.set_playhead(fraction)
 
     def _on_playhead_dragged(self, fraction):
-        """User dragged the playhead — seek playback and sync both waveforms."""
+        """User clicked/dragged the playhead: seek if playing, otherwise set
+        where the next play starts. Syncs both waveforms."""
         self._piezo_waveform.set_playhead(fraction)
         self._mic_waveform.set_playhead(fraction)
         if self._engine.is_playing:
             self._engine.seek_playback(fraction)
+        else:
+            self._resume_fraction = fraction
 
     # ── Save / Load ──────────────────────────────────────────────────
 
@@ -434,6 +487,7 @@ class MainWindow(QMainWindow):
         self._recording_sr = sr
         self._ir = None
         self._convolved = None
+        self._reset_playback_position()
 
         self._piezo_waveform.set_audio(audio[:, 0], sr)
         self._mic_waveform.set_audio(audio[:, 1], sr)
@@ -448,6 +502,7 @@ class MainWindow(QMainWindow):
     # ── Cleanup ───────────────────────────────────────────────────
 
     def closeEvent(self, event):
+        QApplication.instance().removeEventFilter(self)
         self._device_selector.save_settings()
         self._engine.cleanup()
         super().closeEvent(event)
