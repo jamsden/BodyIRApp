@@ -1,5 +1,7 @@
 # Body IR Generator
 
+> **📋 Issue board:** <https://github.com/users/jamsden/projects/1/views/2>: features, defects and enhancements, and their status (New → In Progress → Done).
+
 A desktop application for generating body impulse responses (IRs) from acoustic instruments. It records simultaneously from a piezo pickup and a reference microphone, then uses spectral deconvolution to compute an IR that captures the instrument body's acoustic character. The resulting IR can be applied to the piezo signal to make it sound closer to a mic'd acoustic tone.
 
 ![BodyIRApp](image.png)

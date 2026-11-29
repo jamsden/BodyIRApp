@@ -5,7 +5,7 @@
 - Commit messages reference issues with `Closes #N`. GitHub only auto-closes them when the commit reaches `main`.
 
 ## Issue lifecycle
-Issues are tracked on the GitHub Project **BodyIRApp** (https://github.com/users/jamsden/projects/1, project number 1, linked to `jamsden/BodyIRApp`). Its **Status** field is **New → In Progress → Done**. New issues must be added to the project with status New.
+Issues are tracked on the GitHub Project **BodyIRApp** (board view: https://github.com/users/jamsden/projects/1/views/2, project number 1, linked to `jamsden/BodyIRApp`). Its **Status** field is **New → In Progress → Done**. New issues must be added to the project with status New.
 
 Changing status with `gh` (needs the `project` token scope):
 
