@@ -26,6 +26,12 @@ Status option ids: New `8aa84f75`, In Progress `7ff3621e`, Done `a46e622d`.
 1. **New**: all work (features, designs, defects, enhancements) starts as a New issue. Every issue has a **description** of the problem or need and a **proposed resolution**. When filing issues, add them to the project as New.
 2. **In Progress**: the user moves issues to In Progress to choose what is worked on next. Work on In Progress issues only. Don't move an issue to In Progress unless the user asks.
 3. **Done**: as code is updated and tested on `develop`, post the **resolution comment** (below) on the issue. The issue moves to Done only once it is **validated**. Don't move it to Done unless the user asks. The issue itself closes when `develop` is merged to `main`.
+   - **An issue must not move to Done while it has any unchecked task-list box** (`- [ ]`) in its body or comments. Before moving an issue to Done, even when asked, check it:
+     ```bash
+     gh issue view N -R jamsden/BodyIRApp --json body,comments \
+       --jq '[.body, .comments[].body] | join("\n")' | grep -c -- '- \[ \]'
+     ```
+     If the count isn't 0, don't move it. List the unchecked items for the user instead.
 
 The user moves some issues by hand and asks Claude to move others; the process is the same either way. Before starting work, check the board for what is In Progress.
 
