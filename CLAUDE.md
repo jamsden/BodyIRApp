@@ -5,7 +5,7 @@
 - Commit messages reference issues with `Closes #N`. GitHub only auto-closes them when the commit reaches `main`.
 
 ## Issue lifecycle
-Issues are tracked on the GitHub Project **BodyIRApp** (board view: https://github.com/users/jamsden/projects/1/views/2, project number 1, linked to `jamsden/BodyIRApp`). Its **Status** field is **New → In Progress → Done**. New issues must be added to the project with status New.
+Issues are tracked on the GitHub Project **BodyIRApp** (board view: https://github.com/users/jamsden/projects/1/views/2, project number 1, linked to `jamsden/BodyIRApp`). Its **Status** field is **New → In Progress → To Validate → Done**. New issues must be added to the project with status New.
 
 Changing status with `gh` (needs the `project` token scope):
 
@@ -20,12 +20,15 @@ gh project item-edit --id <ITEM_ID> --project-id PVT_kwHOABECqs4BtxMI \
   --field-id PVTSSF_lAHOABECqs4BtxMIzhr4-80 --single-select-option-id <OPTION_ID>
 ```
 
-Status option ids: New `8aa84f75`, In Progress `7ff3621e`, Done `a46e622d`.
+Status option ids: New `26106ed8`, In Progress `37a5f395`, To Validate `a87ddce2`, Done `4c741080`.
+
+**Warning:** editing the Status field's options (`updateProjectV2Field`) creates new option ids and **clears every item's status**. Snapshot the statuses first (`gh project item-list ... --jq '.items[] | "\(.id) \(.content.number) \(.status)"'`) and reapply them afterwards.
 
 ### Workflow
 1. **New**: all work (features, designs, defects, enhancements) starts as a New issue. Every issue has a **description** of the problem or need and a **proposed resolution**. When filing issues, add them to the project as New.
 2. **In Progress**: the user moves issues to In Progress to choose what is worked on next. Work on In Progress issues only. Don't move an issue to In Progress unless the user asks.
-3. **Done**: as code is updated and tested on `develop`, post the **resolution comment** (below) on the issue. The issue moves to Done only once it is **validated**. Don't move it to Done unless the user asks. The issue itself closes when `develop` is merged to `main`.
+3. **To Validate**: when the code is updated, tested and pushed to `develop`, post the **resolution comment** (below), with its `### To validate` checklist, and move the issue to To Validate. Claude does this itself as the last step of the work. It means the fix is complete and waiting on validation that needs the developer (manual tests, listening, running the app on screen).
+4. **Done**: the issue moves to Done only once it is **validated**. The user ticks the checkboxes and either moves it or asks Claude to. Don't move an issue to Done unless the user asks. The issue itself closes when `develop` is merged to `main`. Closed issues (including won't-fix) go to Done automatically via the board's "Item closed" workflow.
    - **An issue must not move to Done while it has any unchecked task-list box** (`- [ ]`) in its body or comments. Before moving an issue to Done, even when asked, check it:
      ```bash
      gh issue view N -R jamsden/BodyIRApp --json body,comments \
@@ -33,7 +36,7 @@ Status option ids: New `8aa84f75`, In Progress `7ff3621e`, Done `a46e622d`.
      ```
      If the count isn't 0, don't move it. List the unchecked items for the user instead.
 
-The user moves some issues by hand and asks Claude to move others; the process is the same either way. Before starting work, check the board for what is In Progress.
+The user moves some issues by hand and asks Claude to move others; the process is the same either way. Before starting work, check the board for what is In Progress; To Validate issues are waiting on the user, not on Claude.
 
 ## Resolving an issue
 When an issue's code is committed, pushed to `develop` and tested, post a **resolution comment** containing:
