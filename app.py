@@ -18,6 +18,7 @@ from widgets.waveform_widget import WaveformWidget
 from widgets.level_meter import LevelMeter
 from widgets.transport_bar import TransportBar
 from widgets.ir_plot_widget import IRPlotWidget
+from version import __version__
 
 
 def _normalize_to_db(audio, target_db=-12.0):
@@ -34,7 +35,7 @@ class MainWindow(QMainWindow):
 
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Body IR Generator")
+        self.setWindowTitle(f"Body IR Generator {__version__}")
         self.setMinimumSize(900, 700)
 
         # Core objects

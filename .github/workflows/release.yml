@@ -1,0 +1,122 @@
+# SPDX-License-Identifier: GPL-3.0-only
+name: Release
+
+# v* tags: build, smoke-test and attach apps to a DRAFT GitHub Release.
+# Pushes to develop that touch packaging: build + smoke-test only (artifacts
+# downloadable from the run), so packaging breakage shows up before a release.
+on:
+  push:
+    tags: ["v*"]
+    branches: [develop]
+    paths:
+      - BodyIRApp.spec
+      - main.py
+      - version.py
+      - packaging_tools/**
+      - assets/**
+      - requirements*.txt
+      - .github/workflows/release.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build ${{ matrix.platform }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            platform: macos-arm64
+          - os: windows-latest
+            platform: windows-x64
+    env:
+      QT_QPA_PLATFORM: offscreen
+      PYTHONUTF8: "1"
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.15"
+          cache: pip
+          cache-dependency-path: |
+            requirements-lock.txt
+            requirements-build.txt
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-lock.txt -r requirements-build.txt
+      - name: Read version
+        run: echo "VERSION=$(python -c 'from version import __version__; print(__version__)')" >> "$GITHUB_ENV"
+      - name: Check tag matches version.py
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          if [ "${GITHUB_REF_NAME}" != "v${VERSION}" ]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match version.py (v${VERSION})"; exit 1
+          fi
+      - name: Run tests
+        run: python -m pytest -q
+      - name: Build app
+        run: pyinstaller --noconfirm BodyIRApp.spec
+
+      - name: Smoke-test built app (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          dist/BodyIRApp.app/Contents/MacOS/BodyIRApp --version
+          dist/BodyIRApp.app/Contents/MacOS/BodyIRApp --self-test
+      - name: Smoke-test built app (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          # Windowed exe: no console output, so check the exit code and log.
+          $p = Start-Process -FilePath dist\BodyIRApp\BodyIRApp.exe -ArgumentList '--self-test' -Wait -PassThru
+          if ($p.ExitCode -ne 0) {
+            Get-Content "$env:TEMP\BodyIRApp-selftest.log" -ErrorAction SilentlyContinue
+            throw "self-test failed with exit code $($p.ExitCode)"
+          }
+          Write-Host "self-test passed"
+
+      - name: Package (macOS .dmg)
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p dmg && cp -R dist/BodyIRApp.app dmg/ && ln -s /Applications dmg/Applications
+          hdiutil create -volname "Body IR Generator ${VERSION}" -srcfolder dmg -ov -format UDZO \
+            "BodyIRApp-${VERSION}-${{ matrix.platform }}.dmg"
+          echo "ASSET=BodyIRApp-${VERSION}-${{ matrix.platform }}.dmg" >> "$GITHUB_ENV"
+      - name: Package (Windows .zip)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $name = "BodyIRApp-$env:VERSION-${{ matrix.platform }}.zip"
+          Compress-Archive -Path dist\BodyIRApp -DestinationPath $name
+          "ASSET=$name" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.platform }}
+          path: ${{ env.ASSET }}
+          if-no-files-found: error
+
+  release:
+    name: Draft GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: assets
+          merge-multiple: true
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" assets/* \
+            --repo "${GITHUB_REPOSITORY}" --draft --generate-notes \
+            --title "Body IR Generator ${GITHUB_REF_NAME#v}"
