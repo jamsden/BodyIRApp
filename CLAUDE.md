@@ -22,12 +22,15 @@ gh project item-edit --id <ITEM_ID> --project-id PVT_kwHOABECqs4BtxMI \
 
 Status option ids: New `8aa84f75`, In Progress `7ff3621e`, Done `a46e622d`.
 
-- **New**: filed, not started.
-- **In Progress**: set when work on the issue starts.
-- **Done**: set when the fix is committed and pushed to `develop`. The issue itself closes when `develop` is merged to `main`.
+### Workflow
+1. **New**: all work (features, designs, defects, enhancements) starts as a New issue. Every issue has a **description** of the problem or need and a **proposed resolution**. When filing issues, add them to the project as New.
+2. **In Progress**: the user moves issues to In Progress to choose what is worked on next. Work on In Progress issues only. Don't move an issue to In Progress unless the user asks.
+3. **Done**: as code is updated and tested on `develop`, post the **resolution comment** (below) on the issue. The issue moves to Done only once it is **validated**. Don't move it to Done unless the user asks. The issue itself closes when `develop` is merged to `main`.
+
+The user moves some issues by hand and asks Claude to move others; the process is the same either way. Before starting work, check the board for what is In Progress.
 
 ## Resolving an issue
-Every resolved issue gets a **resolution comment** posted when it moves to Done, containing:
+When an issue's code is committed, pushed to `develop` and tested, post a **resolution comment** containing:
 1. The commit link(s) and branch.
 2. **What was done**: the concrete changes.
 3. Any finding or decision that changed the approach, including approaches tried and rejected.
