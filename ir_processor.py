@@ -110,8 +110,9 @@ def generate_ir_from_array(audio_data, sample_rate, segment_size=SEGMENT_SIZE,
                 'latency_samples', 'coherence_freq', 'coherence', 'mean_coherence'.
 
     Raises:
-        ValueError: If no suitable segments are found (all clipped or too low),
-            or phase is not one of PHASE_MODES.
+        ValueError: If the recording is shorter than skip_seconds plus one
+            segment, if no suitable segments are found (all clipped or too
+            low), or if phase is not one of PHASE_MODES.
     """
     if phase not in PHASE_MODES:
         raise ValueError(f"Unknown phase mode {phase!r}; expected one of {PHASE_MODES}")
@@ -127,6 +128,13 @@ def generate_ir_from_array(audio_data, sample_rate, segment_size=SEGMENT_SIZE,
     max_gain = 10 ** (MAX_GAIN_DB / 20)
 
     first = int(skip_seconds * sample_rate)
+    if len(audio_data) < first + segment_size:
+        raise ValueError(
+            f"Recording is too short ({len(audio_data) / sample_rate:.1f} s). "
+            f"At least {(first + segment_size) / sample_rate:.1f} s is needed; "
+            f"10 s or more gives a much better estimate."
+        )
+
     for start in range(first, len(audio_data) - segment_size + 1, hop):
         s = audio_data[start:start + segment_size, :]
         smax = np.max(np.abs(s))

@@ -317,3 +317,17 @@ def test_unknown_phase_mode_raises():
     audio, _ = _synthetic_recording(6)
     with pytest.raises(ValueError, match="phase"):
         generate_ir_from_array(audio, 48000, phase="linear")
+
+
+# ── #2: clear error for recordings that are too short ─────────────────
+
+def test_too_short_recording_says_so_and_gives_minimum_length():
+    audio, _ = _synthetic_recording(1.0)  # shorter than skip + one segment
+    with pytest.raises(ValueError, match=r"too short.*1\.3 s"):
+        generate_ir_from_array(audio, 48000)
+
+
+def test_long_enough_but_silent_recording_still_blames_levels():
+    audio = np.full((48000 * 3, 2), 1e-4, dtype=np.float32)
+    with pytest.raises(ValueError, match="clipped|quiet"):
+        generate_ir_from_array(audio, 48000)
