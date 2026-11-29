@@ -3,6 +3,8 @@
 ## Branches
 - `main` is the default branch; `develop` is where work happens. Merge `develop` → `main` to release.
 - Commit messages reference issues with `Closes #N`. GitHub only auto-closes them when the commit reaches `main`.
+- **Releasing** (see README "Building and releasing"): make sure CI is green on `develop`, fast-forward `main` to `develop`, push, then tag `v<version>` (must match `version.py`) and push the tag. The Release workflow creates a **draft** GitHub Release for the user to review and publish.
+- **After every merge to `main`:** GitHub auto-closes all issues referenced by `Closes #N`, and the board's "Item closed" automation can move them to Done, **including To Validate issues with unchecked boxes**. Snapshot the board statuses before pushing `main`. Afterwards, reopen every auto-closed issue that still has unchecked boxes, with a comment explaining why, and set it back to To Validate.
 
 ## Issue lifecycle
 Issues are tracked on the GitHub Project **BodyIRApp** (board view: https://github.com/users/jamsden/projects/1/views/2, project number 1, linked to `jamsden/BodyIRApp`). Its **Status** field is **New → In Progress → To Validate → Done**. New issues must be added to the project with status New.
