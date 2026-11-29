@@ -27,8 +27,10 @@ Status option ids: New `26106ed8`, In Progress `37a5f395`, To Validate `a87ddce2
 ### Workflow
 1. **New**: all work (features, designs, defects, enhancements) starts as a New issue. Every issue has a **description** of the problem or need and a **proposed resolution**. When filing issues, add them to the project as New.
 2. **In Progress**: the user moves issues to In Progress to choose what is worked on next. Work on In Progress issues only. Don't move an issue to In Progress unless the user asks.
-3. **To Validate**: when the code is updated, tested and pushed to `develop`, post the **resolution comment** (below), with its `### To validate` checklist, and move the issue to To Validate. Claude does this itself as the last step of the work. It means the fix is complete and waiting on validation that needs the developer (manual tests, listening, running the app on screen).
-4. **Done**: the issue moves to Done only once it is **validated**. The user ticks the checkboxes and either moves it or asks Claude to. Don't move an issue to Done unless the user asks. The issue itself closes when `develop` is merged to `main`. Closed issues (including won't-fix) go to Done automatically via the board's "Item closed" workflow.
+3. **To Validate**: only for issues with **checkboxes the developer must address**. When the code is updated, tested and pushed to `develop`, post the **resolution comment** (below). Then, as the last step of the work, Claude moves the issue itself:
+   - **Resolution has unchecked `### To validate` boxes** (manual tests, listening, running the app on screen) → **To Validate**.
+   - **No manual validation needed** (automated tests cover it, e.g. docs-only or internal refactors) → straight to **Done**. The resolution then has no checklist.
+4. **Done**: validated, with no unchecked boxes. For To Validate issues, the user ticks the checkboxes and either moves the issue or asks Claude to; Claude doesn't move a To Validate issue to Done unless asked. The issue itself closes when `develop` is merged to `main`. Closed issues (including won't-fix) go to Done automatically via the board's "Item closed" workflow.
    - **An issue must not move to Done while it has any unchecked task-list box** (`- [ ]`) in its body or comments. Before moving an issue to Done, even when asked, check it:
      ```bash
      gh issue view N -R jamsden/BodyIRApp --json body,comments \
